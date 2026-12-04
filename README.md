@@ -1,15 +1,15 @@
 # 🤖 MiniJefe — Bot Comunitario para Desarrolladores (24/7)
 
-![Python](https://img.shields.io/badge/Python-3.12%20%7C%203.14-blue?logo=python)
-![Discord.py](https://img.shields.io/badge/Discord.py-v2.7-5865F2?logo=discord)
-![AI Powered](https://img.shields.io/badge/AI-Google%20Gemini-orange?logo=google)
-![Image Gen](https://img.shields.io/badge/Image%20Gen-Pillow%2012-brightgreen?logo=pillow)
-![Hosted](https://img.shields.io/badge/Hosted%20on-Render%20%7C%20Local-46E3B7?logo=render)
-![Timezone](https://img.shields.io/badge/Timezone-America%2FBogota%20(12h)-orange)
+[![MiniJefe CI](https://github.com/josezambranol/minijefe-discord-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/josezambranol/minijefe-discord-bot/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.12-blue?style=flat-square&logo=python&logoColor=white)
+![Discord.py](https://img.shields.io/badge/Discord.py-v2.7-5865F2?style=flat-square&logo=discord&logoColor=white)
+![AI Powered](https://img.shields.io/badge/AI-Google%20Gemini-orange?style=flat-square&logo=google&logoColor=white)
+![SQLite](https://img.shields.io/badge/Database-aiosqlite-003B57?style=flat-square&logo=sqlite&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-0b2d6b?style=flat-square)
 
-**MiniJefe** es la mascota inteligente y mano derecha de la comunidad de desarrolladores fundada y liderada por **Jordy** (la máxima autoridad del servidor, a quien MiniJefe llama con respeto como *"Jefe"*). 
+**MiniJefe** es un bot asíncrono 24/7 en Python (`discord.py` + `aiosqlite`) diseñado en producción para automatizar la gestión, moderación y seguimiento de tareas en comunidades de desarrolladores y equipos académicos.
 
-Equipado con la API de **Google Gemini** y un motor gráfico con **Pillow**, MiniJefe cobra vida en el chat, recibe a los nuevos miembros con tarjetas personalizadas de programación, administra roles en lote sin latencia, modera el spam de forma amigable, organiza la agenda diaria y permite a Jordy y al Staff delegar tareas a cualquier miembro con **recordatorios periódicos automáticos** (cada 30 min, 1 hora, 2 horas, etc.) hasta que se completen.
+Equipado con **Google Gemini Function Calling** y generación dinámica de gráficos con **Pillow**, MiniJefe recibe a nuevos miembros con tarjetas visuales estilo terminal, administra roles en lote sin latencia (`<100ms`), modera el spam con auditoría en SQLite, organiza agendas diarias y permite a administradores y líderes delegar tareas mediante lenguaje natural en español con **recordatorios periódicos automáticos** hasta su cierre.
 
 ---
 
@@ -50,22 +50,21 @@ Equipado con la API de **Google Gemini** y un motor gráfico con **Pillow**, Min
 ---
 
 ### ⏰ 4. Recordatorios Periódicos y Tareas Delegadas
-Permite a **Jordy (el Jefe)** y al Staff asignar tareas a cualquier miembro con intervalos personalizados:
+Permite a los **Administradores y Staff** asignar tareas a cualquier miembro con intervalos personalizados:
 - **Por chat en lenguaje natural:**
   > `@MiniJefe recuérdale a @usuario subir el informe cada 2 horas`  
-  > MiniJefe confirma: *"¡A la orden, Jefe Jordy! 🫡 Recordatorio Registrado..."*
+  > MiniJefe procesa la intención con IA y registra el recordatorio periódico en SQLite.
 - **Por comando slash:**
   > `/recordar usuario:@pepito tarea:Optimizar queries de PostgreSQL cada_horas:2 por_md:True`
 - **Botón `[✅ Marcar como Listo]`:** Completa la tarea y apaga los avisos automáticamente.
-- **Botón `[🛑 Cancelar]`:** Exclusivo para Jordy, Staff o el creador de la tarea.
+- **Botón `[🛑 Cancelar]`:** Exclusivo para Administradores, Staff o el creador de la tarea.
 - **Gestión:** `/recordatorios-activos`, `/tarea-lista [id]`, `/tarea-cancelar [id]`.
 
 ---
 
 ### 🧠 5. Inteligencia Artificial (Gemini) y Charla Viva
-- **Mención directa:** Menciona a `@MiniJefe` para charlar, pedir tips de código o bromear.
-- Si lo menciona **Jordy**, el bot le responde con máxima lealtad como su Jefe.
-- Si le preguntan por la jerarquía del servidor, tiene claro que Jordy es el fundador y líder absoluto (y que Jote no es el dueño).
+- **Mención directa:** Menciona a `@MiniJefe` para consultas técnicas rápidas, soporte del servidor o gestión conversacional de tareas con fallback determinista offline cuando no hay cuota de API.
+- **Reconocimiento de roles y contexto:** Adapta el tono de respuesta según los permisos del miembro (Fundador/Admin, Staff o Comunidad).
 - **Personalidades:** `/personalidad [amigable | jefe_motivador | programador | tranquilo]`.
 - **Comando:** `/hablar [mensaje]`.
 
