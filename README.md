@@ -11,6 +11,10 @@
 
 Equipado con **Google Gemini Function Calling** y generación dinámica de gráficos con **Pillow**, MiniJefe recibe a nuevos miembros con tarjetas visuales estilo terminal, administra roles en lote sin latencia (`<100ms`), modera el spam con auditoría en SQLite, organiza agendas diarias y permite a administradores y líderes delegar tareas mediante lenguaje natural en español con **recordatorios periódicos automáticos** hasta su cierre.
 
+<p align="center">
+  <img src="./assets/welcome-card-preview.png" width="760" alt="Vista previa de tarjeta dinámica generada con Pillow por MiniJefe" />
+</p>
+
 ---
 
 ## 🌟 Funcionalidades Principales

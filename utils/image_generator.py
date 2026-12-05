@@ -55,30 +55,35 @@ def generate_welcome_card_sync(
         b = int(28 * (1 - ratio) + 48 * ratio)
         draw.line([(0, y), (width, y)], fill=(r, g, b, 255))
 
-    # Líneas de código decorativas en el fondo
+    # Líneas de código decorativas sutiles a la derecha
     code_lines = [
         "// Inicializando entorno de desarrollo...",
-        "import { Developer, Team, Vision } from '@community/core';",
-        "const member = new Developer({ status: 'ready_to_build' });",
-        "await community.register(member, { role: 'Developer' });",
-        "console.log('[MiniJefe]: ¡Nuevo talento detectado!');",
-        "const stack = ['Java', 'Python', 'TypeScript', 'Docker', 'PostgreSQL'];",
-        "while (passion > 0) { learn(); build(); collaborate(); }",
-        "return { code: 200, message: 'Welcome to the team!' };"
+        "import { Developer, Team } from '@community/core';",
+        "const member = new Developer({ status: 'ready' });",
+        "await community.register(member, { role: 'Dev' });",
+        "console.log('[MiniJefe]: Nuevo talento activo');",
+        "const stack = ['Java', 'Python', 'TS', 'Docker'];",
+        "while (passion > 0) { learn(); build(); ship(); }",
+        "return { code: 200, message: 'Welcome aboard!' };"
     ]
-    code_font = get_font("consola.ttf", 15)
+    code_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    code_draw = ImageDraw.Draw(code_layer)
+    code_font = get_font("consola.ttf", 14)
 
-    y_pos = 28
+    y_pos = 30
     for line in code_lines:
-        draw.text((320, y_pos), line, font=code_font, fill=(55, 75, 115, 120))
-        y_pos += 36
+        code_draw.text((470, y_pos), line, font=code_font, fill=(95, 125, 185, 58))
+        y_pos += 37
 
-    # Capa de sombra translúcida para hacer legible la tipografía principal
+    img = Image.alpha_composite(img, code_layer)
+
+    # Capa de sombra gradual detrás de la tipografía principal (izquierda a derecha)
     overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     ov_draw = ImageDraw.Draw(overlay)
-    for x in range(240, width):
-        alpha = int(215 * ((x - 240) / (width - 240)))
-        ov_draw.line([(x, 0), (x, height)], fill=(11, 14, 23, min(alpha, 190)))
+    for x in range(250, 760):
+        progress = 1.0 - ((x - 250) / 510.0)
+        alpha = int(155 * progress)
+        ov_draw.line([(x, 0), (x, height)], fill=(11, 14, 23, alpha))
     img = Image.alpha_composite(img, overlay)
     draw = ImageDraw.Draw(img)
 
@@ -135,7 +140,7 @@ def generate_welcome_card_sync(
 
     # Textos
     text_x = 290
-    draw.text((text_x, 60), "⚡ BIENVENIDO / NEW RECRUIT DETECTED", font=tag_font, fill=(0, 229, 255, 255))
+    draw.text((text_x, 60), ">> BIENVENIDO / NEW RECRUIT DETECTED", font=tag_font, fill=(0, 229, 255, 255))
 
     clean_name = username if len(username) <= 18 else username[:16] + "..."
     draw.text((text_x, 90), clean_name, font=name_font, fill=(255, 255, 255, 255))
@@ -160,9 +165,9 @@ def generate_welcome_card_sync(
     )
     draw.text(
         (text_x + 18, badge_y + 11),
-        "> ./start_journey.sh --stack=fullstack 🚀",
+        "$ ./start_journey.sh --stack=backend --ready",
         font=badge_font,
-        fill=(114, 137, 218, 255)
+        fill=(138, 162, 235, 255)
     )
 
     # Punto verde "online / conectado"
