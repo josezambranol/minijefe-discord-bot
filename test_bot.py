@@ -20,7 +20,16 @@ from database import (
     get_daily_plans_for_date,
     log_bot_activity,
     get_activities_since,
-    get_activity_stats_since
+    get_activity_stats_since,
+    record_voice_join,
+    record_voice_leave,
+    get_user_voice_data,
+    get_top_voice_users,
+    get_user_voice_rank,
+    add_manual_voice_time,
+    reset_user_voice_time,
+    get_total_guild_voice_seconds,
+    get_tracked_users_count
 )
 from utils.reporting import ACTION_STYLES
 from utils.image_generator import generate_welcome_card
@@ -30,7 +39,13 @@ from utils.embeds import (
     create_roadmap_template_embed,
     create_presentation_template_embed,
     create_roles_panel_embed,
-    create_anniversary_embed
+    create_anniversary_embed,
+    format_seconds_human,
+    format_membership_duration,
+    get_dev_activity_tier,
+    create_leaderboard_embed,
+    create_user_time_embed,
+    create_time_panel_embed
 )
 from utils.ai_service import get_gemini_api_key
 
@@ -102,6 +117,10 @@ async def run_tests():
         class GuildMock:
             name = "Comunidad Dev"
             icon = None
+            def get_member(self, uid):
+                return None
+            def get_channel(self, cid):
+                return None
         guild = GuildMock()
 
     from datetime import datetime
@@ -118,7 +137,7 @@ async def run_tests():
         print("  ⚠️ Clave de Gemini API no configurada en .env (se usará fallback offline): OK")
 
     # 5. Carga de Cogs
-    print("\n[5/5] Verificando importación limpia de todos los Cogs...")
+    print("\n[5/6] Verificando importación limpia de todos los Cogs (incluye time_tracking_cog)...")
     import cogs.periodic_reminders_cog
     import cogs.ai_chat_cog
     import cogs.welcome_cog
@@ -128,7 +147,74 @@ async def run_tests():
     import cogs.daily_plans_cog
     import cogs.admin_cog
     import cogs.reports_cog
-    print("  ✅ Todos los 9 cogs se importan limpiamente sin errores de sintaxis: OK")
+    import cogs.time_tracking_cog
+    print("  ✅ Todos los 10 cogs se importan limpiamente sin errores de sintaxis: OK")
+
+    # 6. Sistema de Registro de Horas y Tabla de Clasificación
+    print("\n[6/6] Probando sistema de registro de horas, clasificación y permanencia...")
+    test_guild_id = 999888777
+    user_a = 1001
+    user_b = 1002
+
+    # Probar formateadores de tiempo
+    assert format_seconds_human(45) == "45s"
+    assert format_seconds_human(3660) == "1h 01m"
+    assert format_seconds_human(3660, detailed=True) == "1h 01m 00s"
+    assert format_seconds_human(90000) == "25h 00m"
+
+    tier_legend = get_dev_activity_tier(101 * 3600)
+    assert tier_legend["badge"] == "👑", "Fallo en badge de leyenda"
+    tier_init = get_dev_activity_tier(300)
+    assert tier_init["badge"] == "🌱", "Fallo en badge de novato"
+
+    # Simular entrada y salida de voz
+    from datetime import datetime, timezone, timedelta
+    t_start = datetime.now(timezone.utc) - timedelta(minutes=45)
+    t_end = datetime.now(timezone.utc)
+
+    await record_voice_join(test_guild_id, user_a, 555, t_start.isoformat())
+    dur_a = await record_voice_leave(test_guild_id, user_a, t_end.isoformat())
+    assert 2690 <= dur_a <= 2710, f"Duración esperada ~2700s, se obtuvo {dur_a}"
+
+    # Añadir horas manuales a user_b
+    await add_manual_voice_time(test_guild_id, user_b, 7200) # 2 horas
+
+    # Consultar top y ranking
+    top = await get_top_voice_users(test_guild_id, limit=10)
+    assert len(top) >= 2, "Debe haber al menos 2 usuarios en la tabla"
+    assert top[0]["user_id"] == user_b, "User B debe ser #1 con 2 horas"
+    assert top[1]["user_id"] == user_a, "User A debe ser #2 con 45 minutos"
+
+    rank_b, total_ranked = await get_user_voice_rank(test_guild_id, user_b)
+    assert rank_b == 1, f"User B debe tener rank 1, tiene {rank_b}"
+    assert total_ranked >= 2
+
+    # Embeds de horas y tabla
+    lb_embed = create_leaderboard_embed(
+        guild=MockMember.guild,
+        top_users=top,
+        total_guild_seconds=dur_a + 7200,
+        page=1,
+        page_size=10,
+        total_users_count=total_ranked
+    )
+    assert "TABLA DE CLASIFICACIÓN" in lb_embed.title
+
+    mock_member = MockMember()
+    mock_member.joined_at = datetime.now(timezone.utc) - timedelta(days=95)
+    mock_member.id = user_b
+    user_b_data = await get_user_voice_data(test_guild_id, user_b)
+    time_embed = create_user_time_embed(mock_member, user_b_data, rank_b, total_ranked)
+    assert "REGISTRO DE HORAS" in time_embed.title
+    assert any("Antigüedad en el Servidor" in f.name for f in time_embed.fields)
+
+    panel_embed = create_time_panel_embed(MockMember.guild, 10000, 2)
+    assert "PANEL DE ASISTENCIA" in panel_embed.title
+
+    # Limpieza
+    await reset_user_voice_time(test_guild_id, user_a)
+    await reset_user_voice_time(test_guild_id, user_b)
+    print("  ✅ Registro de horas, cálculo de antigüedad, clasificación en tiempo real y embeds: OK")
 
     print("\n" + "=" * 60)
     print("🎉 ¡TODAS LAS PRUEBAS PASARON EXITOSAMENTE! MINIJEFE ESTÁ 100% PULIDO")

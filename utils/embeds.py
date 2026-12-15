@@ -1,5 +1,5 @@
 import discord
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime
 import pytz
 
@@ -202,6 +202,307 @@ def create_anniversary_embed(member: discord.Member, years: int, joined_date: da
         embed.set_thumbnail(url=member.display_avatar.url)
     embed.set_footer(
         text=f"{guild.name} • Mérito y Agradecimiento",
+        icon_url=guild.icon.url if guild.icon else None
+    )
+    return embed
+
+
+# ===================================================================
+# FORMATO Y EMBEDS DE REGISTRO DE HORAS Y TABLA DE CLASIFICACIÓN
+# ===================================================================
+
+def format_seconds_human(seconds: int, detailed: bool = False) -> str:
+    """Convierte segundos a un formato amigable y legible (ej: '48h 20m' o '1h 15m 30s')."""
+    sec = max(0, int(seconds))
+    hours = sec // 3600
+    minutes = (sec % 3600) // 60
+    s = sec % 60
+
+    if detailed:
+        if hours > 0:
+            return f"{hours}h {minutes:02d}m {s:02d}s"
+        if minutes > 0:
+            return f"{minutes}m {s:02d}s"
+        return f"{s}s"
+    else:
+        if hours > 0:
+            return f"{hours}h {minutes:02d}m"
+        if minutes > 0:
+            return f"{minutes}m"
+        return f"{s}s"
+
+
+def format_membership_duration(joined_at: Optional[datetime]) -> Tuple[str, str]:
+    """Retorna el tiempo transcurrido desde que el usuario se unió y la fecha formateada."""
+    if not joined_at:
+        return ("No disponible", "Fecha desconocida")
+
+    try:
+        if joined_at.tzinfo is None:
+            joined_at = joined_at.replace(tzinfo=pytz.UTC)
+        now = datetime.now(pytz.UTC)
+        diff = now - joined_at
+        days = max(0, diff.days)
+        formatted_date = f"{joined_at.day:02d}/{joined_at.month:02d}/{joined_at.year}"
+
+        if days >= 365:
+            years = days // 365
+            rem_months = (days % 365) // 30
+            txt = f"{years} año{'s' if years != 1 else ''}"
+            if rem_months > 0:
+                txt += f" y {rem_months} mes{'es' if rem_months != 1 else ''}"
+            return (txt, formatted_date)
+        elif days >= 30:
+            months = days // 30
+            rem_days = days % 30
+            txt = f"{months} mes{'es' if months != 1 else ''}"
+            if rem_days > 0:
+                txt += f" y {rem_days} día{'s' if rem_days != 1 else ''}"
+            return (txt, formatted_date)
+        else:
+            return (f"{days} día{'s' if days != 1 else ''}", formatted_date)
+    except Exception:
+        return ("No disponible", "Fecha desconocida")
+
+
+def get_dev_activity_tier(total_seconds: int) -> Dict[str, Any]:
+    """Determina la categoría o rango de constancia del usuario según sus horas acumuladas."""
+    hours = max(0, total_seconds) / 3600.0
+    if hours >= 100:
+        return {
+            "badge": "👑",
+            "name": "Leyenda del Servidor",
+            "desc": "100+ horas acumuladas de participación comunitaria",
+            "color": 0xD4AF37
+        }
+    elif hours >= 50:
+        return {
+            "badge": "💎",
+            "name": "Tech Lead Comunitario",
+            "desc": "50+ horas de presencia técnica y colaboración",
+            "color": 0x9B59B6
+        }
+    elif hours >= 25:
+        return {
+            "badge": "🔥",
+            "name": "Hacker Dedicado",
+            "desc": "25+ horas de constancia y trabajo en el servidor",
+            "color": 0xE67E22
+        }
+    elif hours >= 10:
+        return {
+            "badge": "⚡",
+            "name": "Desarrollador Constante",
+            "desc": "10+ horas de actividad en salas y proyectos",
+            "color": 0x3498DB
+        }
+    elif hours >= 2:
+        return {
+            "badge": "💻",
+            "name": "Programador Activo",
+            "desc": "2+ horas de presencia comunitaria",
+            "color": 0x2ECC71
+        }
+    else:
+        return {
+            "badge": "🌱",
+            "name": "Miembro Iniciando",
+            "desc": "Primeras horas de trayectoria en el servidor",
+            "color": 0x95A5A6
+        }
+
+
+def create_leaderboard_embed(
+    guild: discord.Guild,
+    top_users: List[Dict[str, Any]],
+    total_guild_seconds: int,
+    page: int = 1,
+    page_size: int = 10,
+    total_users_count: int = 0
+) -> discord.Embed:
+    """Crea un embed profesional con la tabla de clasificación de horas registradas en el servidor."""
+    total_time_str = format_seconds_human(total_guild_seconds)
+    total_pages = max(1, (total_users_count + page_size - 1) // page_size) if total_users_count > 0 else 1
+
+    embed = discord.Embed(
+        title="🏆 TABLA DE CLASIFICACIÓN — HORAS EN EL SERVIDOR",
+        description=(
+            f"Registro oficial de horas y tiempo acumulado de los usuarios en **{guild.name}**.\n"
+            f"*El tiempo se contabiliza automáticamente al participar en salas y canales de voz del servidor.*\n"
+        ),
+        color=COLOR_DARK
+    )
+
+    if not top_users:
+        embed.description += "\n\n*(Aún no hay horas registradas en el servidor. Conéctate a un canal de voz para empezar a sumar tiempo).* "
+    else:
+        medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+        lines = []
+
+        for user in top_users:
+            rank = user.get("rank", 1)
+            uid = user["user_id"]
+            sec = user.get("effective_total_seconds", user.get("total_seconds", 0))
+            time_str = format_seconds_human(sec)
+            tier = get_dev_activity_tier(sec)
+
+            # Obtener nombre o mención del miembro
+            member = guild.get_member(uid) if hasattr(guild, "get_member") else None
+            user_display = member.display_name if member else f"Usuario #{uid}"
+            user_tag = f"**{user_display}**"
+
+            medal_icon = medals.get(rank, f"`#{rank:02d}`")
+
+            # Indicador de estado en vivo
+            status_tag = ""
+            if user.get("is_active_now"):
+                ch_id = user.get("active_channel_id")
+                ch = guild.get_channel(ch_id) if (ch_id and hasattr(guild, "get_channel")) else None
+                ch_name = ch.name if ch else "Voz"
+                live_time = format_seconds_human(user.get("current_session_seconds", 0))
+                status_tag = f" — 🟢 *En voz: #{ch_name} ({live_time})*"
+
+            line = f"{medal_icon} {user_tag} • `{time_str}` {tier['badge']}{status_tag}"
+            lines.append(line)
+
+        embed.add_field(
+            name="Top Miembros por Horas Registradas",
+            value="\n".join(lines),
+            inline=False
+        )
+
+    # Resumen de estadísticas
+    embed.add_field(
+        name="📊 Resumen Comunitario",
+        value=(
+            f"👥 **Miembros con Registro:** `{total_users_count}`\n"
+            f"⏱️ **Tiempo Total Colectivo:** `{total_time_str}`"
+        ),
+        inline=False
+    )
+
+    embed.set_footer(
+        text=f"Página {page}/{total_pages} • MiniJefe Tiempo & Clasificación • 24/7",
+        icon_url=guild.icon.url if guild.icon else None
+    )
+    return embed
+
+
+def create_user_time_embed(
+    member: discord.Member,
+    user_data: Dict[str, Any],
+    rank: int,
+    total_ranked: int,
+    active_channel_name: Optional[str] = None
+) -> discord.Embed:
+    """Crea un embed detallado con el perfil de tiempo del usuario y su antigüedad en el servidor."""
+    guild = member.guild
+    total_sec = user_data.get("effective_total_seconds", user_data.get("total_seconds", 0))
+    time_str = format_seconds_human(total_sec, detailed=True)
+    sessions = user_data.get("sessions_count", 0)
+    is_active = user_data.get("is_active_now", False)
+    tier = get_dev_activity_tier(total_sec)
+
+    # Cálculo de antigüedad en el servidor
+    tenure_str, joined_date_str = format_membership_duration(member.joined_at)
+    joined_unix = int(member.joined_at.timestamp()) if member.joined_at else None
+    joined_relative = f"<t:{joined_unix}:R>" if joined_unix else "No disponible"
+
+    rank_str = f"**#{rank}** de `{total_ranked}` miembros" if rank > 0 else "*Sin clasificar*"
+
+    embed = discord.Embed(
+        title=f"⏱️ REGISTRO DE HORAS — {member.display_name}",
+        description=(
+            f"Historial oficial de tiempo y permanencia en la comunidad **{guild.name}**.\n"
+        ),
+        color=tier["color"]
+    )
+
+    embed.add_field(
+        name="⏱️ Tiempo Total Registrado",
+        value=f"**`{time_str}`**",
+        inline=True
+    )
+    embed.add_field(
+        name="🏆 Posición en Clasificación",
+        value=rank_str,
+        inline=True
+    )
+    embed.add_field(
+        name="🎖️ Rango de Constancia",
+        value=f"{tier['badge']} **{tier['name']}**\n*{tier['desc']}*",
+        inline=False
+    )
+
+    # Estado en vivo
+    if is_active:
+        live_dur = format_seconds_human(user_data.get("current_session_seconds", 0))
+        ch_str = f"#{active_channel_name}" if active_channel_name else "Canal de voz"
+        embed.add_field(
+            name="🎙️ Estado de Conexión en Vivo",
+            value=f"🟢 **Conectado en {ch_str}**\n*Sesión actual activa: `{live_dur}`*",
+            inline=False
+        )
+    else:
+        embed.add_field(
+            name="🎙️ Estado de Conexión",
+            value="⚪ **Desconectado de canales de voz**",
+            inline=False
+        )
+
+    # Antigüedad en el servidor
+    embed.add_field(
+        name="📅 Antigüedad en el Servidor",
+        value=(
+            f"• **Tiempo como Miembro:** `{tenure_str}`\n"
+            f"• **Fecha de Ingreso:** `{joined_date_str}` ({joined_relative})\n"
+            f"• **Sesiones Registradas:** `{sessions} conexiones`"
+        ),
+        inline=False
+    )
+
+    if member.display_avatar:
+        embed.set_thumbnail(url=member.display_avatar.url)
+
+    embed.set_footer(
+        text=f"{guild.name} • Sistema de Asistencia de MiniJefe",
+        icon_url=guild.icon.url if guild.icon else None
+    )
+    return embed
+
+
+def create_time_panel_embed(
+    guild: discord.Guild,
+    total_seconds: int,
+    tracked_members_count: int
+) -> discord.Embed:
+    """Embed para el panel interactivo permanente en el canal de clasificación."""
+    total_hours_str = format_seconds_human(total_seconds)
+
+    embed = discord.Embed(
+        title="🎙️ PANEL DE ASISTENCIA Y CLASIFICACIÓN DE HORAS",
+        description=(
+            f"Bienvenido al registro de actividad de **{guild.name}**.\n\n"
+            "**¿Cómo funciona?**\n"
+            "• **Registro Automático:** Cada vez que te unes a un canal de voz, MiniJefe contabiliza tus horas y minutos de forma precisa.\n"
+            "• **Tabla de Clasificación:** Los miembros con mayor constancia ascienden en el ranking de la comunidad.\n"
+            "• **Rangos Técnicos:** Desbloquea reconocimientos de constancia desde *Miembro Iniciando* hasta *Leyenda del Servidor*.\n\n"
+            "Haz clic en los botones inferiores para consultar tu tiempo acumulado o ver la tabla de clasificación."
+        ),
+        color=COLOR_DARK
+    )
+
+    embed.add_field(
+        name="📊 Estadísticas Globales del Servidor",
+        value=(
+            f"⏱️ **Tiempo Total Registrado:** `{total_hours_str}`\n"
+            f"👥 **Usuarios Participantes:** `{tracked_members_count}` miembros"
+        ),
+        inline=False
+    )
+
+    embed.set_footer(
+        text="MiniJefe • Tablero Oficial de Horas y Asistencia",
         icon_url=guild.icon.url if guild.icon else None
     )
     return embed

@@ -1,7 +1,7 @@
 import aiosqlite
 import os
 from datetime import datetime, timezone
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "tasks.db")
 
@@ -104,6 +104,41 @@ async def init_db():
                 created_at TEXT NOT NULL
             )
         """)
+
+        # Tablas para registro y tabla de clasificación de tiempo/horas de usuarios en el servidor
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS user_voice_time (
+                guild_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                total_seconds INTEGER DEFAULT 0,
+                sessions_count INTEGER DEFAULT 0,
+                first_joined_at TEXT,
+                last_active_at TEXT,
+                PRIMARY KEY (guild_id, user_id)
+            )
+        """)
+
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS active_voice_sessions (
+                guild_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                channel_id INTEGER NOT NULL,
+                joined_at TEXT NOT NULL,
+                PRIMARY KEY (guild_id, user_id)
+            )
+        """)
+
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS voice_time_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                channel_id INTEGER NOT NULL,
+                started_at TEXT NOT NULL,
+                ended_at TEXT NOT NULL,
+                duration_seconds INTEGER NOT NULL
+            )
+        """)
         
         # Índices para consultas rápidas
         await db.execute("CREATE INDEX IF NOT EXISTS idx_tasks_guild_status ON tasks(guild_id, status)")
@@ -112,6 +147,8 @@ async def init_db():
         await db.execute("CREATE INDEX IF NOT EXISTS idx_daily_plans ON daily_plans(guild_id, plan_date)")
         await db.execute("CREATE INDEX IF NOT EXISTS idx_periodic_reminders ON periodic_reminders(guild_id, status)")
         await db.execute("CREATE INDEX IF NOT EXISTS idx_activity_logs_guild_time ON bot_activity_logs(guild_id, created_at)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_user_voice_time_guild ON user_voice_time(guild_id, total_seconds DESC)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_voice_time_history_guild ON voice_time_history(guild_id, user_id)")
         
         # Migraciones automáticas de columnas
         migrations = [
@@ -126,7 +163,8 @@ async def init_db():
             "ALTER TABLE guild_settings ADD COLUMN ai_chat_enabled INTEGER DEFAULT 1",
             "ALTER TABLE guild_settings ADD COLUMN ai_personality TEXT DEFAULT 'amigable'",
             "ALTER TABLE guild_settings ADD COLUMN reports_channel_id INTEGER",
-            "ALTER TABLE guild_settings ADD COLUMN daily_report_hour INTEGER DEFAULT 9"
+            "ALTER TABLE guild_settings ADD COLUMN daily_report_hour INTEGER DEFAULT 9",
+            "ALTER TABLE guild_settings ADD COLUMN leaderboard_channel_id INTEGER"
         ]
         for mig in migrations:
             try:
@@ -552,5 +590,365 @@ async def get_activity_stats_since(guild_id: int, since_iso: str) -> Dict[str, i
             for row in rows:
                 stats[row[0]] = row[1]
             return stats
+
+
+# ===================================================================
+# REGISTRO DE HORAS Y TABLA DE CLASIFICACIÓN DE USUARIOS
+# ===================================================================
+
+def _parse_utc_iso(iso_str: Optional[str]) -> datetime:
+    """Parsea una cadena ISO a objeto datetime UTC."""
+    if not iso_str:
+        return datetime.now(timezone.utc)
+    try:
+        dt = datetime.fromisoformat(iso_str)
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return datetime.now(timezone.utc)
+
+
+async def record_voice_join(
+    guild_id: int,
+    user_id: int,
+    channel_id: int,
+    joined_at_iso: Optional[str] = None
+) -> bool:
+    """Registra la entrada de un usuario a un canal de voz para iniciar el conteo de tiempo."""
+    now_iso = joined_at_iso or datetime.now(timezone.utc).isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        # Asegurar registro base en user_voice_time
+        await db.execute("""
+            INSERT INTO user_voice_time (guild_id, user_id, total_seconds, sessions_count, first_joined_at, last_active_at)
+            VALUES (?, ?, 0, 0, ?, ?)
+            ON CONFLICT(guild_id, user_id) DO UPDATE SET last_active_at = excluded.last_active_at
+        """, (guild_id, user_id, now_iso, now_iso))
+
+        # Registrar o actualizar sesión activa en active_voice_sessions
+        await db.execute("""
+            INSERT OR REPLACE INTO active_voice_sessions (guild_id, user_id, channel_id, joined_at)
+            VALUES (?, ?, ?, ?)
+        """, (guild_id, user_id, channel_id, now_iso))
+
+        await db.commit()
+        return True
+
+
+async def record_voice_leave(
+    guild_id: int,
+    user_id: int,
+    ended_at_iso: Optional[str] = None
+) -> int:
+    """Registra la salida de un usuario de voz, acumula los segundos transcurridos y retorna la duración de la sesión."""
+    now_iso = ended_at_iso or datetime.now(timezone.utc).isoformat()
+    now_dt = _parse_utc_iso(now_iso)
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("""
+            SELECT * FROM active_voice_sessions
+            WHERE guild_id = ? AND user_id = ?
+        """, (guild_id, user_id)) as cursor:
+            session = await cursor.fetchone()
+
+        if not session:
+            return 0
+
+        channel_id = session["channel_id"]
+        joined_at_str = session["joined_at"]
+        joined_dt = _parse_utc_iso(joined_at_str)
+
+        duration = int((now_dt - joined_dt).total_seconds())
+        # Sanitizar duración (mínimo 0s, máximo 7 días para evitar desajustes extremos de reloj)
+        duration = max(0, min(duration, 7 * 86400))
+
+        # Eliminar sesión activa
+        await db.execute("""
+            DELETE FROM active_voice_sessions
+            WHERE guild_id = ? AND user_id = ?
+        """, (guild_id, user_id))
+
+        if duration > 0:
+            # Acumular segundos en user_voice_time
+            await db.execute("""
+                INSERT INTO user_voice_time (guild_id, user_id, total_seconds, sessions_count, first_joined_at, last_active_at)
+                VALUES (?, ?, ?, 1, ?, ?)
+                ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                    total_seconds = total_seconds + excluded.total_seconds,
+                    sessions_count = sessions_count + 1,
+                    last_active_at = excluded.last_active_at
+            """, (guild_id, user_id, duration, joined_at_str, now_iso))
+
+            # Guardar en histórico de sesiones
+            await db.execute("""
+                INSERT INTO voice_time_history (guild_id, user_id, channel_id, started_at, ended_at, duration_seconds)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (guild_id, user_id, channel_id, joined_at_str, now_iso, duration))
+
+        await db.commit()
+        return duration
+
+
+async def get_active_voice_session(guild_id: int, user_id: int) -> Optional[Dict[str, Any]]:
+    """Obtiene la sesión de voz activa actual de un usuario si está conectado."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("""
+            SELECT * FROM active_voice_sessions
+            WHERE guild_id = ? AND user_id = ?
+        """, (guild_id, user_id)) as cursor:
+            row = await cursor.fetchone()
+            return dict(row) if row else None
+
+
+async def get_all_active_voice_sessions(guild_id: int) -> List[Dict[str, Any]]:
+    """Obtiene todas las sesiones de voz activas en el servidor."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("""
+            SELECT * FROM active_voice_sessions
+            WHERE guild_id = ?
+        """, (guild_id,)) as cursor:
+            rows = await cursor.fetchall()
+            return [dict(r) for r in rows]
+
+
+async def get_user_voice_data(guild_id: int, user_id: int) -> Dict[str, Any]:
+    """Obtiene las estadísticas de tiempo acumulado de un usuario, sumando en vivo la sesión actual si está conectado."""
+    now_dt = datetime.now(timezone.utc)
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+
+        # Datos acumulados
+        async with db.execute("""
+            SELECT * FROM user_voice_time
+            WHERE guild_id = ? AND user_id = ?
+        """, (guild_id, user_id)) as cursor:
+            user_row = await cursor.fetchone()
+
+        # Sesión activa actual
+        async with db.execute("""
+            SELECT * FROM active_voice_sessions
+            WHERE guild_id = ? AND user_id = ?
+        """, (guild_id, user_id)) as cursor:
+            active_row = await cursor.fetchone()
+
+    total_seconds = user_row["total_seconds"] if user_row else 0
+    sessions_count = user_row["sessions_count"] if user_row else 0
+    first_joined_at = user_row["first_joined_at"] if user_row else None
+    last_active_at = user_row["last_active_at"] if user_row else None
+
+    is_active_now = False
+    current_session_seconds = 0
+    active_channel_id = None
+
+    if active_row:
+        is_active_now = True
+        active_channel_id = active_row["channel_id"]
+        joined_dt = _parse_utc_iso(active_row["joined_at"])
+        current_session_seconds = max(0, int((now_dt - joined_dt).total_seconds()))
+
+    effective_total_seconds = total_seconds + current_session_seconds
+
+    return {
+        "guild_id": guild_id,
+        "user_id": user_id,
+        "total_seconds": total_seconds,
+        "sessions_count": sessions_count,
+        "first_joined_at": first_joined_at,
+        "last_active_at": last_active_at,
+        "is_active_now": is_active_now,
+        "current_session_seconds": current_session_seconds,
+        "effective_total_seconds": effective_total_seconds,
+        "active_channel_id": active_channel_id
+    }
+
+
+async def get_top_voice_users(guild_id: int, limit: int = 10, offset: int = 0) -> List[Dict[str, Any]]:
+    """
+    Retorna la lista de usuarios con más horas acumuladas en el servidor,
+    calculando en tiempo real los segundos de los usuarios que están actualmente en llamada.
+    """
+    now_dt = datetime.now(timezone.utc)
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+
+        # Todos los usuarios registrados
+        async with db.execute("""
+            SELECT * FROM user_voice_time
+            WHERE guild_id = ?
+        """, (guild_id,)) as cursor:
+            user_rows = await cursor.fetchall()
+
+        # Todas las sesiones activas en el servidor
+        async with db.execute("""
+            SELECT * FROM active_voice_sessions
+            WHERE guild_id = ?
+        """, (guild_id,)) as cursor:
+            active_rows = await cursor.fetchall()
+
+    user_map: Dict[int, Dict[str, Any]] = {}
+    for r in user_rows:
+        u_dict = dict(r)
+        u_dict["is_active_now"] = False
+        u_dict["current_session_seconds"] = 0
+        u_dict["active_channel_id"] = None
+        u_dict["effective_total_seconds"] = u_dict["total_seconds"]
+        user_map[u_dict["user_id"]] = u_dict
+
+    for a in active_rows:
+        uid = a["user_id"]
+        joined_dt = _parse_utc_iso(a["joined_at"])
+        live_sec = max(0, int((now_dt - joined_dt).total_seconds()))
+
+        if uid in user_map:
+            user_map[uid]["is_active_now"] = True
+            user_map[uid]["current_session_seconds"] = live_sec
+            user_map[uid]["active_channel_id"] = a["channel_id"]
+            user_map[uid]["effective_total_seconds"] += live_sec
+        else:
+            user_map[uid] = {
+                "guild_id": guild_id,
+                "user_id": uid,
+                "total_seconds": 0,
+                "sessions_count": 0,
+                "first_joined_at": a["joined_at"],
+                "last_active_at": a["joined_at"],
+                "is_active_now": True,
+                "current_session_seconds": live_sec,
+                "active_channel_id": a["channel_id"],
+                "effective_total_seconds": live_sec
+            }
+
+    # Ordenar por tiempo efectivo acumulado descendente
+    sorted_users = sorted(
+        user_map.values(),
+        key=lambda x: x["effective_total_seconds"],
+        reverse=True
+    )
+
+    # Asignar posición de ranking general (1, 2, 3...)
+    for idx, user in enumerate(sorted_users, start=1):
+        user["rank"] = idx
+
+    return sorted_users[offset:offset + limit]
+
+
+async def get_user_voice_rank(guild_id: int, user_id: int) -> Tuple[int, int]:
+    """Retorna la posición en el ranking (1-indexed) y el total de usuarios registrados con tiempo."""
+    all_top = await get_top_voice_users(guild_id, limit=100000)
+    total_users = len(all_top)
+    for u in all_top:
+        if u["user_id"] == user_id:
+            return u["rank"], total_users
+    return 0, total_users
+
+
+async def add_manual_voice_time(guild_id: int, user_id: int, seconds: int) -> int:
+    """Añade o descuenta segundos manualmente al contador de un usuario (para administradores)."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("""
+            INSERT INTO user_voice_time (guild_id, user_id, total_seconds, sessions_count, first_joined_at, last_active_at)
+            VALUES (?, ?, MAX(0, ?), 1, ?, ?)
+            ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                total_seconds = MAX(0, total_seconds + excluded.total_seconds),
+                last_active_at = excluded.last_active_at
+        """, (guild_id, user_id, seconds, now_iso, now_iso))
+
+        await db.commit()
+
+        async with db.execute("""
+            SELECT total_seconds FROM user_voice_time
+            WHERE guild_id = ? AND user_id = ?
+        """, (guild_id, user_id)) as cursor:
+            row = await cursor.fetchone()
+            return row[0] if row else 0
+
+
+async def reset_user_voice_time(guild_id: int, user_id: int) -> bool:
+    """Restablece a 0 el tiempo acumulado de un usuario en un servidor."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("""
+            UPDATE user_voice_time
+            SET total_seconds = 0, sessions_count = 0
+            WHERE guild_id = ? AND user_id = ?
+        """, (guild_id, user_id))
+        await db.execute("""
+            DELETE FROM voice_time_history
+            WHERE guild_id = ? AND user_id = ?
+        """, (guild_id, user_id))
+        await db.commit()
+        return True
+
+
+async def reset_all_guild_voice_time(guild_id: int) -> bool:
+    """Restablece las estadísticas de tiempo de todos los miembros del servidor."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM user_voice_time WHERE guild_id = ?", (guild_id,))
+        await db.execute("DELETE FROM active_voice_sessions WHERE guild_id = ?", (guild_id,))
+        await db.execute("DELETE FROM voice_time_history WHERE guild_id = ?", (guild_id,))
+        await db.commit()
+        return True
+
+
+async def get_total_guild_voice_seconds(guild_id: int) -> int:
+    """Calcula la suma total de segundos acumulados por todos los miembros del servidor."""
+    top = await get_top_voice_users(guild_id, limit=100000)
+    return sum(u["effective_total_seconds"] for u in top)
+
+
+async def get_tracked_users_count(guild_id: int) -> int:
+    """Obtiene el número total de miembros que tienen tiempo registrado en el servidor."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute("""
+            SELECT COUNT(DISTINCT user_id) FROM (
+                SELECT user_id FROM user_voice_time WHERE guild_id = ? AND total_seconds > 0
+                UNION
+                SELECT user_id FROM active_voice_sessions WHERE guild_id = ?
+            )
+        """, (guild_id, guild_id)) as cursor:
+            row = await cursor.fetchone()
+            return row[0] if row else 0
+
+
+async def clean_stale_active_sessions(guild_id: int, current_connected_user_ids: List[int]) -> int:
+    """Cierra y liquida de forma segura sesiones activas huérfanas tras reinicios del bot."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    now_dt = datetime.now(timezone.utc)
+    cleaned = 0
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("""
+            SELECT * FROM active_voice_sessions WHERE guild_id = ?
+        """, (guild_id,)) as cursor:
+            active_sessions = await cursor.fetchall()
+
+        for s in active_sessions:
+            uid = s["user_id"]
+            if uid not in current_connected_user_ids:
+                joined_dt = _parse_utc_iso(s["joined_at"])
+                dur = max(0, min(int((now_dt - joined_dt).total_seconds()), 4 * 3600))  # Max 4h de salvaguarda
+
+                await db.execute("""
+                    DELETE FROM active_voice_sessions WHERE guild_id = ? AND user_id = ?
+                """, (guild_id, uid))
+
+                if dur > 0:
+                    await db.execute("""
+                        INSERT INTO user_voice_time (guild_id, user_id, total_seconds, sessions_count, first_joined_at, last_active_at)
+                        VALUES (?, ?, ?, 1, ?, ?)
+                        ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                            total_seconds = total_seconds + excluded.total_seconds,
+                            sessions_count = sessions_count + 1,
+                            last_active_at = excluded.last_active_at
+                    """, (guild_id, uid, dur, s["joined_at"], now_iso))
+
+                cleaned += 1
+
+        await db.commit()
+    return cleaned
 
 

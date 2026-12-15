@@ -61,6 +61,7 @@ logger = logging.getLogger("TaskBot")
 intents = discord.Intents.default()
 intents.message_content = True
 intents.members = True
+intents.voice_states = True
 
 class TaskBot(commands.Bot):
     def __init__(self):
@@ -84,7 +85,8 @@ class TaskBot(commands.Bot):
             "cogs.roles_cog",
             "cogs.community_cog",
             "cogs.moderation_cog",
-            "cogs.reports_cog"
+            "cogs.reports_cog",
+            "cogs.time_tracking_cog"
         ]
 
         for ext in extensions:
@@ -101,6 +103,13 @@ class TaskBot(commands.Bot):
             logger.info("Vista persistente de Roles registrada con éxito.")
         except Exception as e:
             logger.error(f"Error al registrar vista de Roles: {e}")
+
+        try:
+            from cogs.time_tracking_cog import TimePanelView
+            self.add_view(TimePanelView())
+            logger.info("Vista persistente de Panel de Horas registrada con éxito.")
+        except Exception as e:
+            logger.error(f"Error al registrar vista de Panel de Horas: {e}")
 
         # 4. Sincronizar comandos slash (/)
         logger.info("Sincronizando árbol de comandos slash con Discord...")
@@ -125,6 +134,15 @@ class TaskBot(commands.Bot):
             name="la comunidad dev | @MiniJefe"
         )
         await self.change_presence(status=discord.Status.online, activity=activity)
+
+        # Sincronización instantánea por servidor para que los comandos aparezcan sin demoras de caché
+        for guild in self.guilds:
+            try:
+                self.tree.copy_global_to(guild=guild)
+                synced_guild = await self.tree.sync(guild=guild)
+                logger.info(f"⚡ Sincronización instantánea en '{guild.name}': {len(synced_guild)} comandos activos.")
+            except Exception as e:
+                logger.warning(f"No se pudo sincronizar directamente con el servidor '{guild.name}': {e}")
 
 
 

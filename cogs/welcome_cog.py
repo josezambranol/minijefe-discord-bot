@@ -262,7 +262,7 @@ class WelcomeCog(commands.Cog, name="Bienvenidas"):
         except Exception as e:
             logger.warning(f"Error registrando bienvenida en #reportes: {e}")
 
-    @app_commands.command(name="simular", description="Envía un mensaje de simulación (bienvenida, reglas, roles, reporte o aniversario) para previsualización")
+    @app_commands.command(name="simular", description="Simula mensajes principales del servidor (bienvenida, reglas, roles, reporte o aniversario)")
     @app_commands.describe(tipo="Elemento a simular: bienvenida, reglas, roles, reporte o aniversario")
     @app_commands.choices(tipo=[
         app_commands.Choice(name="Bienvenida con tarjeta gráfica", value="bienvenida"),

@@ -8,9 +8,22 @@ import logging
 from collections import defaultdict, deque
 from typing import Dict, Deque, Optional
 
-from database import get_guild_settings, update_guild_setting, add_periodic_reminder
+from database import (
+    get_guild_settings,
+    update_guild_setting,
+    add_periodic_reminder,
+    get_user_voice_data,
+    get_user_voice_rank,
+    get_top_voice_users
+)
 from utils.ai_service import ask_gemini_smart, ask_gemini
-from utils.embeds import COLOR_INFO, COLOR_SUCCESS, COLOR_WARNING
+from utils.embeds import (
+    COLOR_INFO,
+    COLOR_SUCCESS,
+    COLOR_WARNING,
+    format_seconds_human,
+    format_membership_duration
+)
 from utils.reporting import log_to_reports
 from cogs.periodic_reminders_cog import PeriodicReminderActionView, format_interval
 
@@ -189,7 +202,59 @@ class AIChatCog(commands.Cog, name="IA y Gestión Inteligente"):
             await self.execute_task_registration(message, clean_title, mins)
             return
 
-        # 3. Respuesta conversacional estándar
+        # 3. Consultas sobre horas registradas y clasificación
+        hours_query_keywords = [
+            "cuantas horas", "cuántas horas", "mis horas", "mi tiempo",
+            "tiempo en el servidor", "cuanto tiempo llevo", "cuánto tiempo llevo",
+            "tiempo registrado"
+        ]
+        leaderboard_query_keywords = [
+            "top horas", "tabla de clasificacion", "tabla de clasificación",
+            "leaderboard", "quien tiene mas horas", "quién tiene más horas",
+            "ranking de horas", "quien va de primero", "quién va de primero"
+        ]
+
+        if any(k in text_lower for k in hours_query_keywords):
+            user_data = await get_user_voice_data(message.guild.id, message.author.id)
+            rank, total_ranked = await get_user_voice_rank(message.guild.id, message.author.id)
+            total_sec = user_data.get("effective_total_seconds", 0)
+            time_str = format_seconds_human(total_sec, detailed=True)
+            tenure_str, joined_date = format_membership_duration(message.author.joined_at)
+
+            rank_text = f"puesto **#{rank}** de {total_ranked} miembros" if rank > 0 else "aún sin clasificar"
+            resp = (
+                f"⏱️ Hola **{author_name}**, tienes registradas **{time_str}** en el servidor ({rank_text}).\n"
+                f"📅 Eres miembro de **{message.guild.name}** desde hace **{tenure_str}** (`{joined_date}`).\n\n"
+                f"💡 Puedes consultar tu ficha completa con `/horas` o ver la tabla con `/top-horas`."
+            )
+            await message.reply(resp, mention_author=False)
+            return
+
+        if any(k in text_lower for k in leaderboard_query_keywords):
+            top_users = await get_top_voice_users(message.guild.id, limit=3)
+            if not top_users:
+                await message.reply(
+                    "🏆 Aún no hay horas registradas en la tabla de clasificación. Conéctate a un canal de voz para ser el primero.",
+                    mention_author=False
+                )
+            else:
+                medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+                top_lines = []
+                for u in top_users:
+                    m = message.guild.get_member(u["user_id"])
+                    name = m.display_name if m else f"Usuario #{u['user_id']}"
+                    t_str = format_seconds_human(u.get("effective_total_seconds", 0))
+                    top_lines.append(f"{medals.get(u['rank'], '•')} **{name}** — `{t_str}`")
+
+                resp = (
+                    f"🏆 **Top Líderes por Horas en {message.guild.name}:**\n"
+                    + "\n".join(top_lines) + "\n\n"
+                    f"📊 Consulta la tabla completa con el comando `/top-horas`."
+                )
+                await message.reply(resp, mention_author=False)
+            return
+
+        # 4. Respuesta conversacional estándar
         if text_response:
             self.channel_conversations[message.channel.id].append({"role": "user", "content": clean_text})
             self.channel_conversations[message.channel.id].append({"role": "model", "content": text_response})

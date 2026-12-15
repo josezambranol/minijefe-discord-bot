@@ -90,6 +90,32 @@ Permite a los **Administradores y Staff** asignar tareas a cualquier miembro con
 
 ---
 
+### ⏱️ 8. Control de Horas, Tabla de Clasificación y Antigüedad en el Servidor
+Registra automáticamente el tiempo que los miembros pasan en las salas de voz y proyectos comunitarios:
+- **Seguimiento Automático 24/7:**
+  - Registra las entradas y salidas de voz sin requerir comandos manuales.
+  - Suma en vivo los segundos de llamadas activas para reflejar estadísticas en tiempo real.
+  - Ignora automáticamente los canales AFK configurados en Discord.
+- **Tabla de Clasificación (`Leaderboard`):**
+  - Muestra el Top 10 con medallas (🥇, 🥈, 🥉), tiempo acumulado en formato dev (`48h 25m`) y estado en directo (🟢 *En voz: #sala*).
+  - Paginación interactiva con botones para navegar por todos los miembros.
+- **Perfil de Tiempo del Usuario:**
+  - Mide las **horas totales registradas en salas/actividades** del servidor.
+  - Muestra la **antigüedad en el servidor** (días, meses o años desde su fecha de ingreso `joined_at`).
+  - Asigna rangos de constancia técnica (🌱 *Iniciando*, 💻 *Activo*, ⚡ *Constante*, 🔥 *Dedicado*, 💎 *Tech Lead*, 👑 *Leyenda*).
+- **Comandos Oficiales:**
+  - `/top-horas [pagina]`: Visualiza la tabla de clasificación con paginación interactiva.
+  - `/horas [usuario]`: Consulta tu tiempo total, rango, antigüedad y estado en vivo (o el de otro miembro).
+  - `/panel-horas [canal]`: Publica el panel interactivo persistente con botones directos `[🏆 Ver Clasificación]` y `[⏱️ Mis Horas]`.
+  - `/horas-admin sumar [usuario] [horas] [minutos]`: Suma tiempo manualmente a un miembro.
+  - `/horas-admin restar [usuario] [horas] [minutos]`: Descuenta tiempo si hubo un error.
+  - `/horas-admin reiniciar-usuario [usuario]`: Restablece el contador de un miembro.
+  - `/horas-admin reiniciar-servidor confirmar:True`: Restablece todas las estadísticas del servidor.
+- **Por Chat IA:**
+  - Pregúntale a MiniJefe: `@MiniJefe cuántas horas llevo?` o `@MiniJefe quién tiene más horas?`.
+
+---
+
 ## 🚀 Despliegue y Ejecución
 
 ### Ejecución Local en Windows
